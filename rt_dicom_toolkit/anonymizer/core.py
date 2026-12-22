@@ -20,7 +20,7 @@ from ..config import (
     DEFAULT_ANONYMIZATION_LEVEL, DEFAULT_PRIVATE_TAGS_HANDLING, 
     DEFAULT_UID_HANDLING, DEFAULT_KEEP_STRUCTURE, DEFAULT_PATIENT_ID_METHOD
 )
-from .profiles import get_anonymization_profile
+from .profiles import REMOVE_PATIENT_TAGS, get_anonymization_profile, patient_datasets
 from ..utils.logging_utils import setup_logger
 from ..utils.file_utils import find_dicom_files
 
@@ -171,6 +171,10 @@ class RTDicomAnonymizer:
         self.log_message(f"Starting anonymization: {dcm.filename if hasattr(dcm, 'filename') else 'Unknown'}")
         changes = {}
         
+        primary_id = dcm.get('PatientID')
+        primary_name = dcm.get('PatientName')
+        issuer = dcm.get('IssuerOfPatientID')
+
         # Process private tags.
         if remove_private_tags:
             def remove_private_tags_recursive(dataset):
@@ -183,8 +187,8 @@ class RTDicomAnonymizer:
                     except Exception as e:
                         self.logger.warning(f"Error removing private tag {tag}: {e}")
                 
-                # Recurse into sequence items.
-                for elem in dataset.values():
+                # Iteration decodes on-disk SQ elements; values() can yield raw bytes.
+                for elem in dataset:
                     if elem.VR == "SQ" and elem.value:
                         for item in elem.value:
                             if item is not None:
@@ -194,6 +198,24 @@ class RTDicomAnonymizer:
             removed_count = remove_private_tags_recursive(dcm)
             self.log_message(f"Removed {removed_count} private tags")
         
+        # Drop whole alternate-ID sequences before descending into their items.
+        copies = []
+        try:
+            for path, dataset in patient_datasets(dcm):
+                if path and (dataset.get('PatientID') or dataset.get('PatientName')):
+                    if (dataset.get('PatientID') not in (None, '', primary_id)
+                            or dataset.get('PatientName') not in (None, '', primary_name)
+                            or dataset.get('IssuerOfPatientID') not in (None, '', issuer)
+                            or dataset.get('IssuerOfPatientIDQualifiersSequence')
+                            or dcm.get('IssuerOfPatientIDQualifiersSequence')):
+                        raise ValueError('Ambiguous nested patient')
+                    copies.append(dataset)
+                for keyword in REMOVE_PATIENT_TAGS:
+                    if keyword in dataset:
+                        del dataset[keyword]
+        except Exception:
+            raise ValueError('Cannot safely process patient identifiers') from None
+
         # Process attributes from the anonymization profile.
         processed_tags = 0
         for tag_name, replacement in anonymization_profile.items():
@@ -225,6 +247,14 @@ class RTDicomAnonymizer:
                 except Exception as e:
                     self.logger.warning(f"Error processing attribute {tag_name}: {e}")
         
+        for dataset in copies:
+            for keyword, original in [('PatientID', primary_id), ('PatientName', primary_name)]:
+                if dataset.get(keyword):
+                    replacement = dcm.get(keyword)
+                    if not replacement or replacement == original:
+                        raise ValueError('No safe replacement for nested patient attribute')
+                    setattr(dataset, keyword, replacement)
+
         self.log_message(f"Anonymized {processed_tags} attributes")
         return changes
     

@@ -5,6 +5,23 @@ DICOM anonymization profiles.
 import hashlib
 from pydicom.uid import generate_uid
 
+REMOVE_PATIENT_TAGS = (
+    'OtherPatientIDs', 'OtherPatientNames', 'OtherPatientIDsSequence',
+    'PatientBirthName', 'PatientMotherBirthName', 'PatientTelecomInformation',
+    'PatientComments', 'IssuerOfPatientID',
+)
+
+
+def patient_datasets(dataset, path=''):
+    """Visit each item before reading its children; paths never include values."""
+    yield path, dataset
+    for elem in dataset:
+        if elem.VR == 'SQ':
+            for index, child in enumerate(elem.value):
+                prefix = f'{path}{elem.keyword or elem.tag}[{index}].'
+                yield from patient_datasets(child, prefix)
+
+
 def get_anonymization_profile(anonymizer):
     """
     Return the anonymization profile.
