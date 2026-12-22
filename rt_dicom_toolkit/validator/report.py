@@ -5,6 +5,13 @@ Validation report generation.
 from datetime import datetime
 from pathlib import Path
 
+
+def required_rate_label(rate, failed):
+    """Never round a failed required check up to a perfect score."""
+    label = f'{rate:.1f}%'
+    return '<100%' if failed and label == '100.0%' else label
+
+
 def generate_summary_report(summary, rules):
     """
     Generate a text summary from validation results.
@@ -30,14 +37,17 @@ def generate_summary_report(summary, rules):
     
     if total_must_tags > 0:
         anonymization_rate = total_anonymized / total_must_tags * 100
-        report.append(f"Required-attribute anonymization rate: {anonymization_rate:.1f}%")
+        failed = sum(summary['must_anonymize_stats'][tag]['not_anonymized']
+                     for tag in rules.must_anonymize_tags)
+        report.append(f"Required-attribute anonymization rate: {required_rate_label(anonymization_rate, failed)}")
+        report.append(f"Failed required checks: {failed}")
         
-        if anonymization_rate >= 95:
-            report.append("✅ Anonymization status: good (at least 95% processed correctly)")
-        elif anonymization_rate >= 80:
-            report.append("⚠️ Anonymization status: review required (80% to less than 95%)")
+        if failed:
+            report.append("❌ Anonymization status: failed (required checks failed)")
+        elif total_anonymized == total_must_tags:
+            report.append("✅ Anonymization status: good (all required checks passed for matched files)")
         else:
-            report.append("❌ Anonymization status: insufficient (less than 80%)")
+            report.append("⚠️ Anonymization status: review required (incomplete checks)")
     
     report.append("")
     report.append("--- Required anonymization attributes ---")
@@ -48,8 +58,9 @@ def generate_summary_report(summary, rules):
         
         if total > 0:
             rate = anonymized / total * 100
-            status = "✅" if rate >= 95 else "⚠️" if rate >= 80 else "❌"
-            report.append(f"{status} {tag}: {anonymized}/{total} ({rate:.1f}%)")
+            status = "❌" if not_anonymized else "✅"
+            label = required_rate_label(rate, not_anonymized)
+            report.append(f"{status} {tag}: {anonymized}/{total} ({label}; failed: {not_anonymized})")
     
     report.append("")
     report.append("--- UID changes ---")
