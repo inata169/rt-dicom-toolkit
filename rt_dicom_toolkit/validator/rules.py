@@ -2,6 +2,9 @@
 DICOM anonymization validation rules.
 """
 
+from ..anonymizer.profiles import REMOVE_PATIENT_TAGS
+
+
 class ValidationRules:
     """Define the DICOM anonymization validation rules."""
     
@@ -13,6 +16,7 @@ class ValidationRules:
         """Populate tag groups used by the validator."""
         # Attributes that must be anonymized.
         self.must_anonymize_tags = [
+            *REMOVE_PATIENT_TAGS,
             "PatientName",
             "PatientID",
             "PatientBirthDate",

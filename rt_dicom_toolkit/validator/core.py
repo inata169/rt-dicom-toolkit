@@ -18,6 +18,7 @@ import matplotlib.pyplot as plt
 from ..config import (
     DEFAULT_INPUT_DIR, DEFAULT_ANONYMOUS_DIR, DEFAULT_REPORT_DIR
 )
+from ..anonymizer.profiles import REMOVE_PATIENT_TAGS, patient_datasets
 from .rules import ValidationRules
 from .report import generate_summary_report
 from ..utils.logging_utils import setup_logger
@@ -127,8 +128,52 @@ class RTDicomValidator:
                 }
             }
             
+            residuals = {key: [] for key in REMOVE_PATIENT_TAGS}
+            residuals.update(PatientID=[], PatientName=[])
+            expected = {'PatientID': anonymized_dcm.get('PatientID'), 'PatientName': 'ANONYMOUS'}
+
+            def check_missing(source, output, path=''):
+                if path:
+                    for key in expected:
+                        if source.get(key) and (output is None or not output.get(key)):
+                            residuals[key].append(path + key)
+                for elem in source:
+                    if elem.VR != 'SQ' or elem.keyword == 'OtherPatientIDsSequence':
+                        continue
+                    if output is None or elem.tag not in output:
+                        if elem.tag.is_private:
+                            continue
+                        items = []
+                    else:
+                        items = output[elem.tag].value
+                    for index, child in enumerate(elem.value):
+                        prefix = f'{path}{elem.keyword or elem.tag}[{index}].'
+                        check_missing(child, items[index] if index < len(items) else None, prefix)
+
+            try:
+                check_missing(original_dcm, anonymized_dcm)
+                for path, dataset in patient_datasets(anonymized_dcm):
+                    for key in REMOVE_PATIENT_TAGS:
+                        if key in dataset:
+                            residuals[key].append(path + key)
+                    if path:
+                        for key, replacement in expected.items():
+                            if dataset.get(key) and dataset.get(key) != replacement:
+                                residuals[key].append(path + key)
+            except Exception:
+                self.logger.error('Unable to inspect nested patient attributes')
+                return None
+
             # Check required anonymization attributes.
             for tag in self.rules.must_anonymize_tags:
+                paths = residuals.get(tag, [])
+                if tag in REMOVE_PATIENT_TAGS or paths:
+                    results['must_anonymize'][tag] = {
+                        'original': '[redacted]', 'paths': paths,
+                        'status': 'residual: ' + ', '.join(paths) if paths else 'absent',
+                        'anonymized': not paths,
+                    }
+                    continue
                 original_value = getattr(original_dcm, tag, "N/A") if hasattr(original_dcm, tag) else "N/A"
                 anonymized_value = getattr(anonymized_dcm, tag, "N/A") if hasattr(anonymized_dcm, tag) else "N/A"
                 

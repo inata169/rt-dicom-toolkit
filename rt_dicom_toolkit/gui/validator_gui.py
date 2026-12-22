@@ -17,6 +17,7 @@ from rt_dicom_toolkit.utils.matplotlib_utils import configure_matplotlib_for_jap
 
 # Prefer installed-package imports.
 from rt_dicom_toolkit.validator import RTDicomValidator
+from rt_dicom_toolkit.validator.report import required_rate_label
 from rt_dicom_toolkit.validator.rules import ValidationRules
 
 # Fall back to a repository-relative import path.
@@ -391,6 +392,8 @@ class ValidatorGUI:
             # Calculate anonymization rates.
             tags = self.validator.rules.must_anonymize_tags
             anonymized_rates = []
+            bar_colors = []
+            labels = []
             
             for tag in tags:
                 anonymized = summary['must_anonymize_stats'][tag]['anonymized']
@@ -403,12 +406,13 @@ class ValidatorGUI:
                     rate = 0
                 
                 anonymized_rates.append(rate)
+                bar_colors.append('red' if not_anonymized else 'green' if total else 'gray')
+                labels.append(required_rate_label(rate, not_anonymized) if total else 'N/A')
             
             # Shorten long attribute names.
             short_tags = [tag[:15] + '...' if len(tag) > 15 else tag for tag in tags]
             
             # Draw the bar chart.
-            bar_colors = ['green' if rate >= 95 else 'orange' if rate >= 80 else 'red' for rate in anonymized_rates]
             bars = self.ax.bar(short_tags, anonymized_rates, color=bar_colors)
             
             # Configure the graph.
@@ -421,15 +425,11 @@ class ValidatorGUI:
             plt.setp(self.ax.get_xticklabels(), rotation=45, ha='right')
             
             # Display values.
-            for bar in bars:
+            for bar, label in zip(bars, labels):
                 height = bar.get_height()
                 self.ax.text(bar.get_x() + bar.get_width()/2., height,
-                        f'{height:.1f}%',
+                        label,
                         ha='center', va='bottom', rotation=0)
-            
-            # Add threshold lines.
-            self.ax.axhline(y=95, color='green', linestyle='--', alpha=0.5)
-            self.ax.axhline(y=80, color='orange', linestyle='--', alpha=0.5)
             
             self.ax.tick_params(axis='x', labelsize=8)
             self.figure.tight_layout()
